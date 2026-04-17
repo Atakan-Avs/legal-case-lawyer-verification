@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lex Case - Avukat Doğrulama</title>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #f4f7fb;
+            margin: 0;
+            padding: 0;
+        }
+
+        .container {
+            max-width: 700px;
+            margin: 60px auto;
+            background: white;
+            padding: 30px;
+            border-radius: 14px;
+            box-shadow: 0 8px 25px rgba(0,0,0,0.08);
+        }
+
+        h1 {
+            margin-bottom: 10px;
+            color: #1f2937;
+        }
+
+        p {
+            color: #6b7280;
+            margin-bottom: 25px;
+        }
+
+        label {
+            display: block;
+            margin-top: 15px;
+            margin-bottom: 8px;
+            font-weight: bold;
+            color: #374151;
+        }
+
+        input {
+            width: 100%;
+            padding: 12px;
+            border: 1px solid #d1d5db;
+            border-radius: 8px;
+            font-size: 15px;
+            box-sizing: border-box;
+        }
+
+        button {
+            margin-top: 20px;
+            width: 100%;
+            padding: 14px;
+            background: #2563eb;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size: 15px;
+            cursor: pointer;
+        }
+
+        button:hover {
+            background: #1d4ed8;
+        }
+
+        .status-box {
+            margin-top: 25px;
+            padding: 18px;
+            border-radius: 10px;
+            display: none;
+            line-height: 1.6;
+        }
+
+        .info {
+            background: #eff6ff;
+            color: #1d4ed8;
+            border: 1px solid #bfdbfe;
+        }
+
+        .success {
+            background: #ecfdf5;
+            color: #047857;
+            border: 1px solid #a7f3d0;
+        }
+
+        .error {
+            background: #fef2f2;
+            color: #b91c1c;
+            border: 1px solid #fecaca;
+        }
+
+        .muted {
+            font-size: 14px;
+            color: #6b7280;
+            margin-top: 8px;
+        }
+
+        .result-item {
+            margin-top: 8px;
+        }
+
+        .loader {
+            display: inline-block;
+            width: 14px;
+            height: 14px;
+            border: 2px solid #93c5fd;
+            border-top: 2px solid #2563eb;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin-right: 8px;
+            vertical-align: middle;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+
+<body>
+<div class="container">
+    <h1>Avukat Doğrulama</h1>
+    <p>Baro ve sicil numarasını girerek doğrulama talebi oluşturun.</p>
+
+    <label>Baro</label>
+    <input type="text" id="baro" placeholder="Örn: Aydın Barosu">
+
+    <label>Sicil No</label>
+    <input type="text" id="sicil_no" placeholder="Örn: 12345">
+
+    <button id="submitBtn" onclick="createSearch()">Sorgula</button>
+
+    <div id="statusBox" class="status-box info"></div>
+</div>
+
+<script>
+    let currentTaskId = null;
+    let pollingInterval = null;
+
+    async function createSearch() {
+        const baro = document.getElementById("baro").value.trim();
+        const sicilNo = document.getElementById("sicil_no").value.trim();
+        const statusBox = document.getElementById("statusBox");
+        const submitBtn = document.getElementById("submitBtn");
+
+        if (!baro || !sicilNo) {
+            showStatus("Lütfen baro ve sicil numarasını doldurun.", "error");
+            return;
+        }
+
+        submitBtn.disabled = true;
+
+        showStatus('<span class="loader"></span>Talebiniz gönderiliyor...', "info");
+
+        try {
+            const response = await fetch("/api/v1/search", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({
+                    baro: baro,
+                    sicil_no: sicilNo
+                })
+            });
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                showStatus("Talep oluşturulamadı.", "error");
+                submitBtn.disabled = false;
+                return;
+            }
+
+            currentTaskId = data.task_id;
+
+            showStatus(
+                `<span class="loader"></span>
+                <strong>Başvurunuz alındı.</strong><br>
+                İnceleme başlatıldı...
+                <div class="muted">Task ID: ${currentTaskId}</div>`,
+                "info"
+            );
+
+            startPolling();
+
+        } catch (error) {
+            showStatus("İstek gönderilirken hata oluştu.", "error");
+            submitBtn.disabled = false;
+        }
+    }
+
+    function startPolling() {
+        if (pollingInterval) {
+            clearInterval(pollingInterval);
+        }
+
+        checkStatus(); // 🔥 hemen çalıştır
+        pollingInterval = setInterval(checkStatus, 1500);
+    }
+
+    async function checkStatus() {
+        if (!currentTaskId) return;
+
+        try {
+            const response = await fetch(`/api/v1/search/${currentTaskId}`);
+            const data = await response.json();
+
+            if (!response.ok) {
+                showStatus("Durum sorgulanırken hata oluştu.", "error");
+                stopPolling();
+                return;
+            }
+
+            if (data.status === "queued") {
+                showStatus(
+                    `<span class="loader"></span>
+                    <strong>Talebiniz alındı.</strong><br>
+                    İşleme alınıyor...
+                    <div class="muted">Task ID: ${currentTaskId}</div>`,
+                    "info"
+                );
+            }
+
+            else if (data.status === "pending_manual") {
+                showStatus(
+                    `<span class="loader"></span>
+                    <strong>Başvurunuz inceleniyor.</strong><br>
+                    Bu işlem manuel doğrulama gerektirebilir.<br>
+                    Lütfen bekleyin...
+                    <div class="muted">Task ID: ${currentTaskId}</div>`,
+                    "info"
+                );
+            }
+
+            else if (data.status === "completed") {
+                const r = data.result;
+
+                showStatus(
+                    `<strong>İnceleme tamamlandı. Başvurunuz onaylandı.</strong>
+                    <div class="result-item"><strong>Ad Soyad:</strong> ${r.full_name}</div>
+                    <div class="result-item"><strong>Baro:</strong> ${r.baro_name}</div>
+                    <div class="result-item"><strong>Sicil No:</strong> ${r.sicil_no}</div>
+                    <div class="result-item"><strong>Durum:</strong> ${r.registration_status}</div>`,
+                    "success"
+                );
+
+                stopPolling();
+            }
+
+            else if (data.status === "rejected") {
+                showStatus(
+                    `<strong>İnceleme tamamlandı.</strong><br>
+                    Başvurunuz reddedildi.
+                    <div class="muted">Task ID: ${currentTaskId}</div>`,
+                    "error"
+                );
+
+                stopPolling();
+            }
+
+            else if (data.status === "failed") {
+                showStatus(
+                    `<strong>İşlem sırasında hata oluştu.</strong><br>
+                    Lütfen daha sonra tekrar deneyin.`,
+                    "error"
+                );
+
+                stopPolling();
+            }
+
+        } catch (error) {
+            showStatus("Bağlantı hatası oluştu.", "error");
+            stopPolling();
+        }
+    }
+
+    function stopPolling() {
+        clearInterval(pollingInterval);
+        document.getElementById("submitBtn").disabled = false;
+    }
+
+    function showStatus(message, type) {
+        const box = document.getElementById("statusBox");
+        box.style.display = "block";
+        box.className = `status-box ${type}`;
+        box.innerHTML = message;
+    }
+</script>
+</body>
+</html>
